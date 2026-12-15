@@ -1,16 +1,19 @@
 # ChatGPT Web2API
 
-Scrape ChatGPT web (chatgpt.com) dan jadikan **OpenAI-compatible API server** di localhost.
+Scrape ChatGPT web (chatgpt.com) dan jadikan **[OI]-compatible API server** di localhost.
 
 Konsep: **1 akun ChatGPT = 1 local port**. Mau pakai banyak akun? Jalankan banyak instance, masing-masing dengan config dan port sendiri.
 
 ## Fitur
 
-- Endpoint OpenAI-compatible: `POST /v1/chat/completions`, `GET /v1/models`
+- Endpoint [OI]-compatible: `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`
 - Streaming (SSE) & non-streaming
 - Bypass anti-bot: browser impersonation (`curl_cffi`), proof-of-work solver, sentinel token
 - File attachment: TXT/PDF/DOCX/XLSX di-parse lokal jadi teks, gambar di-upload
 - Multi-instance: 1 akun 1 port, jalan berdampingan
+- Token fleksibel: `access_token` statis, file token (`token_file`), atau baca otomatis dari SQLite router (`token_source`)
+- Auto-refresh token via `sessionToken` (cookie `__Secure-next-auth.session-token`), plus fallback kalau token file ditolak
+- Katalog model mengikuti model ChatGPT terbaru (default `gpt-6.2`)
 
 ## Requirements
 
@@ -33,6 +36,32 @@ python3 -m venv .venv
 
 Token berlaku terbatas (access token ~10 hari). Kalau expired, ambil ulang dan update config, lalu restart service.
 
+> `sessionToken` adalah JWE NextAuth (`alg: "dir"`), bukan OAuth `refresh_token` Auth0. Bridge mendeteksinya dan menukarnya lewat `GET /api/auth/session` memakai cookie `__Secure-next-auth.session-token`.
+
+### Sumber token selain config
+
+Ada dua cara tambahan supaya token tidak perlu diedit manual di `config.json`:
+
+**`token_file`** — path file teks (mode 600) berisi JSON `/api/auth/session` mentah atau `accessToken` mentah. Baris diawali `#` diabaikan. File dibaca ulang otomatis begitu isinya berubah (mtime), tanpa restart.
+
+```json
+"token_file": "/home/ubuntu/.secrets/chatgpt-web2api-session.txt"
+```
+
+Kalau token dari file ditolak server (`401 token_revoked`), bridge menandai token itu mati dan memakai sumber lain sampai file diubah.
+
+**`token_source`** — baca `accessToken` langsung dari SQLite router yang menyimpan akun Codex, di-cache per `ttl` detik:
+
+```json
+"token_source": {
+  "sqlite": "/home/ubuntu/.9router/db/data.sqlite",
+  "provider": "codex",
+  "ttl": 60
+}
+```
+
+Urutan prioritas: `token_file` → `token_source` → `refresh_token` (config) → `access_token` (config).
+
 ## Setup Instance Pertama (port 6970)
 
 ### 1. Buat config
@@ -42,7 +71,7 @@ cp config.example.json config.json
 nano config.json
 ```
 
-Isi:
+Isi minimal:
 
 ```json
 {
@@ -51,7 +80,7 @@ Isi:
   "api_keys": ["sk-chatgpt"],
   "access_token": "eyJhbG...dari accessToken",
   "refresh_token": "eyJhbG...dari sessionToken",
-  "default_model": "gpt-5.6-luna",
+  "default_model": "gpt-6.2",
   "impersonate": "safari15_3",
   "proxy": null
 }
@@ -181,7 +210,7 @@ curl http://localhost:6970/v1/chat/completions \
   -H "Authorization: Bearer sk-chatgpt" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "gpt-5.6-luna",
+    "model": "gpt-6.2",
     "messages": [{"role": "user", "content": "Halo"}],
     "stream": false
   }'
@@ -193,7 +222,7 @@ File attachment (parse lokal): kirim content bertipe `file` dengan `file_data` (
 
 ```json
 {
-  "model": "gpt-5.6-luna",
+  "model": "gpt-6.2",
   "messages": [{
     "role": "user",
     "content": [
@@ -215,7 +244,9 @@ TXT/PDF/DOCX/XLSX di-extract jadi teks dan disisipkan ke prompt. Gambar (JPG/PNG
 | `api_keys` | [] | Daftar API key untuk autentikasi client (kosong = tanpa auth) |
 | `access_token` | — | `accessToken` dari /api/auth/session |
 | `refresh_token` | — | `sessionToken` dari /api/auth/session (opsional) |
-| `default_model` | gpt-5.6-luna | Model default kalau request tidak menyebut model |
+| `token_file` | — | Path file token (JSON sesi atau accessToken mentah); dibaca ulang saat berubah |
+| `token_source` | — | `{sqlite, provider, ttl}` untuk baca token dari DB router (opsional) |
+| `default_model` | gpt-6.2 | Model default kalau request tidak menyebut model |
 | `impersonate` | safari15_3 | Browser fingerprint untuk curl_cffi |
 | `proxy` | null | Proxy untuk request ke ChatGPT, mis. `socks5://127.0.0.1:40000` |
 | `history_disabled` | true | Tidak simpan chat ke history akun |
@@ -226,7 +257,25 @@ TXT/PDF/DOCX/XLSX di-extract jadi teks dan disisipkan ke prompt. Gambar (JPG/PNG
 
 ## Models
 
-`gpt-5.6-luna` (default), `gpt-5.5`, `gpt-5.6-luna-mini`, `gpt-5.5-mini`, `gpt-5.3-mini`, `gpt-5.4-t-mini`, `gpt-4o`, `gpt-4o-mini`, `gpt-4`, `gpt-3.5-turbo`, `o1`, `o1-mini`, `o1-preview`, `o3`, `o3-mini`, `o3-mini-high`, `research`, `auto`
+Katalog diambil dari `GET https://chatgpt.com/backend-api/models` (mengikuti akun yang dipakai). Default: **`gpt-6.2`**.
+
+| Nama | Slug | Keterangan |
+|---|---|---|
+| `gpt-6.2` / `gpt-6-2` | `gpt-6-2` | GPT-6.2, default, reasoning auto |
+| `gpt-6.2-instant` | `gpt-6-2-instant` | GPT-6.2 Instant, tanpa reasoning |
+| `gpt-6.2-thinking` | `gpt-6-2-thinking` | GPT-6.2 Thinking (effort standard/extended) |
+| `gpt-6`, `gpt-6-instant`, `gpt-6-thinking`, `gpt-6-mini`, `gpt-6-t-mini` | slug sama | Generasi GPT-6 |
+| `gpt-5.6` (`gpt-5-6`), `gpt-5.6-instant`, `gpt-5.6-thinking`, `gpt-5.6-mini`, `gpt-5.6-t-mini` | `gpt-5-6*` | Generasi 5.6 (legacy, deprecated 23 Des 2026) |
+| `gpt-6.3-astra-wm`, `gpt-6.2-astra-wm`, `gpt-6.2-sol-wm`, `gpt-6.1-terra-wm`, `gpt-6.1-sol-wm`, `gpt-6-astra-wm`, `gpt-6-luna-wm`, `gpt-6-sol-wm`, `gpt-5.6-sol-wm`, `gpt-5.6-terra-wm`, `gpt-5.6-luna-wm` | slug sama | Varian `-wm` (work mode), reasoning, 262k token |
+| `research` | `research` | Deep Research (di sini jadi chat biasa) |
+| `gpt-5.6-luna`, `gpt-5.6-luna-mini` | `gpt-5-6`, `gpt-5-6-mini` | Alias lama dipertahankan |
+
+Arti suffix:
+
+- `-instant` → `reasoning_type: none`, jawab langsung, paling cepat
+- `-thinking` → `reasoning_type: reasoning`, budget token lebih besar
+- `-mini` / `-t-mini` → varian kecil; `t-mini` = thinking mini
+- `-wm` → *work mode model* (artefak/dokumen)
 
 Cek daftar live: `curl http://localhost:6970/v1/models`
 
@@ -236,7 +285,9 @@ Cek daftar live: `curl http://localhost:6970/v1/models`
 |---|---|
 | `address already in use` | `fuser -k 6970/tcp` atau ganti port di config + service |
 | 401 token expired | Ambil token baru dari /api/auth/session, update config, `systemctl --user restart <service>` |
+| 401 `token_revoked` | Sesi sudah diinvalidasi server; ambil ulang JSON dari browser setelah reload. Kalau `token_file`, bridge otomatis fallback ke sumber lain |
 | 403 unusual activity | Request terdeteksi sebagai bot; biasanya sementara. Tunggu 1–2 jam, pastikan tidak pakai proxy yang di-flag, atau ganti IP |
+| 403 conversation tanpa PoW | Pipeline wajib menyelesaikan proof-of-work (`openai-sentinel-proof-token`); jangan kirim chat token tanpa proof |
 | Log service | `journalctl --user -u chatgpt-web2api -f` |
 | Dependencies | `.venv/bin/pip install -r requirements.txt` |
 

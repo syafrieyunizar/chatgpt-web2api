@@ -56,7 +56,7 @@ except ImportError:
     HAS_PIL = False
     Image = None
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -72,6 +72,7 @@ DEFAULT_CONFIG = {
     "api_keys": [],
     "access_token": None,
     "refresh_token": None,
+    "token_source": None,
     "proxy": None,
     "history_disabled": True,
     "pow_difficulty": "0fffff",
@@ -83,24 +84,41 @@ CONFIG = dict(DEFAULT_CONFIG)
 # ─── Models ──────────────────────────────────────────────────────────────────
 
 MODELS = {
-    "gpt-5.6-luna":       {"slug": "gpt-5-6",      "desc": "GPT-5.6 Luna (latest, default)"},
-    "gpt-5.5":            {"slug": "gpt-5-5",      "desc": "GPT-5.5"},
-    "gpt-5.6-luna-mini":  {"slug": "gpt-5-6-mini", "desc": "GPT-5.6 Luna Mini"},
-    "gpt-5.5-mini":       {"slug": "gpt-5-5-mini", "desc": "GPT-5.5 Mini"},
-    "gpt-5.3-mini":       {"slug": "gpt-5-3-mini", "desc": "GPT-5.3 Mini"},
-    "gpt-5.4-t-mini":     {"slug": "gpt-5-4-t-mini","desc": "GPT-5.4 Thinking Mini"},
-    "gpt-4o":             {"slug": "gpt-4o",       "desc": "GPT-4o"},
-    "gpt-4o-mini":        {"slug": "gpt-4o-mini",  "desc": "GPT-4o Mini"},
-    "gpt-4":              {"slug": "gpt-4",        "desc": "GPT-4 (legacy)"},
-    "gpt-3.5-turbo":     {"slug": "text-davinci-002-render-sha", "desc": "GPT-3.5 Turbo"},
-    "o1":                 {"slug": "o1",           "desc": "o1 reasoning"},
-    "o1-mini":            {"slug": "o1-mini",      "desc": "o1-mini"},
-    "o1-preview":         {"slug": "o1-preview",   "desc": "o1-preview"},
-    "o3":                 {"slug": "o3",           "desc": "o3 reasoning"},
-    "o3-mini":            {"slug": "o3-mini",      "desc": "o3-mini"},
-    "o3-mini-high":       {"slug": "o3-mini-high", "desc": "o3-mini high"},
-    "research":           {"slug": "research",     "desc": "Deep Research"},
-    "auto":               {"slug": "auto",         "desc": "Auto model selection"},
+    "gpt-6.2": {"slug": "gpt-6-2", "desc": "GPT-6.2 (default, latest)"},
+    "gpt-6-2": {"slug": "gpt-6-2", "desc": "GPT-6.2 (default, latest)"},
+    "gpt-6.2-instant": {"slug": "gpt-6-2-instant", "desc": "GPT-6.2 Instant"},
+    "gpt-6-2-instant": {"slug": "gpt-6-2-instant", "desc": "GPT-6.2 Instant"},
+    "gpt-6.2-thinking": {"slug": "gpt-6-2-thinking", "desc": "GPT-6.2 Thinking"},
+    "gpt-6-2-thinking": {"slug": "gpt-6-2-thinking", "desc": "GPT-6.2 Thinking"},
+    "gpt-6": {"slug": "gpt-6", "desc": "GPT-6"},
+    "gpt-6-instant": {"slug": "gpt-6-instant", "desc": "GPT-6 Instant"},
+    "gpt-6-thinking": {"slug": "gpt-6-thinking", "desc": "GPT-6 Thinking"},
+    "gpt-6-mini": {"slug": "gpt-6-mini", "desc": "GPT-6 Mini"},
+    "gpt-6-t-mini": {"slug": "gpt-6-t-mini", "desc": "GPT-6 Thinking Mini"},
+    "gpt-5.6": {"slug": "gpt-5-6", "desc": "GPT-5.6 Sol"},
+    "gpt-5-6": {"slug": "gpt-5-6", "desc": "GPT-5.6 Sol"},
+    "gpt-5.6-instant": {"slug": "gpt-5-6-instant", "desc": "GPT-5.6 Instant"},
+    "gpt-5-6-instant": {"slug": "gpt-5-6-instant", "desc": "GPT-5.6 Instant"},
+    "gpt-5.6-thinking": {"slug": "gpt-5-6-thinking", "desc": "GPT-5.6 Thinking"},
+    "gpt-5-6-thinking": {"slug": "gpt-5-6-thinking", "desc": "GPT-5.6 Thinking"},
+    "gpt-5.6-mini": {"slug": "gpt-5-6-mini", "desc": "GPT-5.6 Mini"},
+    "gpt-5-6-mini": {"slug": "gpt-5-6-mini", "desc": "GPT-5.6 Mini"},
+    "gpt-5.6-t-mini": {"slug": "gpt-5-6-t-mini", "desc": "GPT-5.6 Thinking Mini"},
+    "gpt-5-6-t-mini": {"slug": "gpt-5-6-t-mini", "desc": "GPT-5.6 Thinking Mini"},
+    "gpt-6.3-astra-wm": {"slug": "gpt-6.3-astra-wm", "desc": "GPT-6.3 Astra"},
+    "gpt-6.2-astra-wm": {"slug": "gpt-6.2-astra-wm", "desc": "GPT-6.2 Astra"},
+    "gpt-6.2-sol-wm": {"slug": "gpt-6.2-sol-wm", "desc": "GPT-6.2 Sol"},
+    "gpt-6.1-terra-wm": {"slug": "gpt-6.1-terra-wm", "desc": "GPT-6.1 Terra"},
+    "gpt-6.1-sol-wm": {"slug": "gpt-6.1-sol-wm", "desc": "GPT-6.1 Sol"},
+    "gpt-6-astra-wm": {"slug": "gpt-6-astra-wm", "desc": "GPT-6 Astra"},
+    "gpt-6-luna-wm": {"slug": "gpt-6-luna-wm", "desc": "GPT-6 Luna"},
+    "gpt-6-sol-wm": {"slug": "gpt-6-sol-wm", "desc": "GPT-6 Sol"},
+    "gpt-5.6-sol-wm": {"slug": "gpt-5.6-sol-wm", "desc": "GPT-5.6 Sol (wm)"},
+    "gpt-5.6-terra-wm": {"slug": "gpt-5.6-terra-wm", "desc": "GPT-5.6 Terra"},
+    "gpt-5.6-luna-wm": {"slug": "gpt-5.6-luna-wm", "desc": "GPT-5.6 Luna (wm)"},
+    "research": {"slug": "research", "desc": "Deep Research"},
+    "gpt-5.6-luna": {"slug": "gpt-5-6", "desc": "alias lama -> GPT-5.6 Sol"},
+    "gpt-5.6-luna-mini": {"slug": "gpt-5-6-mini", "desc": "alias lama -> GPT-5.6 Mini"},
 }
 
 # ─── PoW (Proof of Work) ────────────────────────────────────────────────────
@@ -244,6 +262,13 @@ class RetryableError(RuntimeError):
 
 
 def refresh_token_to_access(refresh_token: str) -> str:
+    # sessionToken NextAuth = JWE (alg "dir"), bukan OAuth refresh_token
+    try:
+        hdr = json.loads(pybase64.b64decode(refresh_token.split(".")[0] + "==").decode())
+        if hdr.get("alg") == "dir":
+            return _refresh_via_session_cookie(refresh_token)
+    except Exception:
+        pass
     url = "https://auth0.openai.com/oauth/token"
     data = {
         "redirect_uri": "com.openai.chat://auth0.openai.com/ios/com.openai.chat/callback",
@@ -264,20 +289,135 @@ def refresh_token_to_access(refresh_token: str) -> str:
         raise
 
 
+_ts_cache = {"token": None, "ts": 0.0}
+_tf_cache = {"token": None, "mtime": 0.0, "session": None}
+_tf_dead = {"mtime": None}
+
+
+def mark_token_file_dead():
+    """Token dari file ditolak server → pakai fallback (router) sampai file diubah."""
+    _tf_dead["mtime"] = _tf_cache["mtime"]
+    log("token_file token ditolak (revoked) → fallback ke sumber lain")
+
+
+def _session_token_from_file():
+    """sessionToken (JWE) dari file JSON yang sama, untuk refresh otomatis."""
+    path = CONFIG.get("token_file")
+    if not path:
+        return None
+    try:
+        raw = open(path, encoding="utf-8").read()
+        lines = [ln for ln in raw.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+        j = "\n".join(lines).strip()
+        if j.startswith("{"):
+            return json.loads(j).get("sessionToken")
+    except Exception:
+        pass
+    return None
+
+
+def _refresh_via_session_cookie(session_token: str) -> str:
+    """Tukar sessionToken (cookie __Secure-next-auth.session-token) jadi accessToken."""
+    s = cffi_requests.Session(impersonate=CONFIG.get("impersonate", "safari15_3"))
+    try:
+        r = s.get(CONFIG.get("host_url", "https://chatgpt.com") + "/api/auth/session",
+                  cookies={"__Secure-next-auth.session-token": session_token}, timeout=20)
+        d = r.json()
+        tok = d.get("accessToken")
+        if not tok:
+            raise RuntimeError("sessionToken expired (no accessToken in response)")
+        log("Access token refreshed via session cookie OK")
+        return tok
+    finally:
+        s.close()
+
+
+def _token_from_file():
+    """Baca accessToken dari file teks (mode 600). Format: JSON /api/auth/session
+    atau JWT mentah. Baris diawali # diabaikan. Di-cache sampai mtime berubah."""
+    path = CONFIG.get("token_file")
+    if not path:
+        return None
+    try:
+        mt = os.stat(path).st_mtime
+        if mt == _tf_dead["mtime"]:
+            return None
+        if _tf_cache["token"] and mt == _tf_cache["mtime"]:
+            return _tf_cache["token"]
+        lines = [ln for ln in open(path, encoding="utf-8").read().splitlines()
+                 if ln.strip() and not ln.lstrip().startswith("#")]
+        raw = "\n".join(lines).strip()
+        tok = None
+        if raw.startswith("{"):
+            d = json.loads(raw)
+            tok = d.get("accessToken") or d.get("access_token")
+        elif raw:
+            tok = raw.split()[0].strip().strip('"')
+        if tok:
+            _tf_cache["token"] = tok
+            _tf_cache["mtime"] = mt
+            log(f"token_file loaded ({len(tok)} char)")
+            return tok
+    except Exception as e:
+        log(f"token_file read failed: {e}")
+    return _tf_cache["token"] or None
+
+
+def _token_from_source():
+    """Baca access token segar dari sumber eksternal (mis. SQLite router).
+
+    token_source: {"sqlite": "/path/data.sqlite", "provider": "codex", "ttl": 60}
+    """
+    src = CONFIG.get("token_source") or {}
+    if not src.get("sqlite"):
+        return None
+    now = time.time()
+    if _ts_cache["token"] and now - _ts_cache["ts"] < float(src.get("ttl", 60)):
+        return _ts_cache["token"]
+    try:
+        import sqlite3
+        con = sqlite3.connect(f"file:{src['sqlite']}?mode=ro", uri=True)
+        row = con.execute(
+            "select data from providerConnections where provider=? limit 1",
+            (src.get("provider", "codex"),),
+        ).fetchone()
+        con.close()
+        if row:
+            d = json.loads(row[0])
+            tok = d.get("accessToken") or d.get("apiKey")
+            if tok:
+                _ts_cache["token"] = tok
+                _ts_cache["ts"] = now
+                return tok
+    except Exception as e:
+        log(f"token_source read failed: {e}")
+    return _ts_cache["token"]
+
+
 def get_access_token(force_refresh: bool = False):
     """Return cached access token; refresh from refresh_token when asked.
 
     Priority:
+      0. token_source (fresh read, TTL-cached) bila dikonfigurasi
       1. Cached token (unless force_refresh)
       2. refresh_token in config (exchange → cache)
       3. access_token in config (use as-is)
     """
     global _cached_access_token
+    if not force_refresh:
+        file_tok = _token_from_file()
+        if file_tok:
+            _cached_access_token = file_tok
+            return file_tok
+        src_tok = _token_from_source()
+        if src_tok:
+            _cached_access_token = src_tok
+            return src_tok
     if not force_refresh and _cached_access_token:
         return _cached_access_token
 
     at = CONFIG.get("access_token")
-    rt = CONFIG.get("refresh_token")
+    rt = CONFIG.get("refresh_token") or _session_token_from_file()
 
     if force_refresh and rt:
         _cached_access_token = refresh_token_to_access(rt)
@@ -1045,7 +1185,7 @@ class ChatGPTHandler(BaseHTTPRequestHandler):
             elif self.path == "/" or self.path == "/health":
                 self.send_json({"status": "ok", "version": __version__,
                                 "models": list(MODELS.keys()),
-                                "token_configured": bool(CONFIG.get("access_token") or CONFIG.get("refresh_token"))})
+                                "token_configured": bool(get_access_token() or CONFIG.get("access_token") or CONFIG.get("refresh_token"))})
             else:
                 self.send_json({"error": "not found"}, 404)
         except (BrokenPipeError, ConnectionResetError):
@@ -1148,14 +1288,25 @@ class ChatGPTHandler(BaseHTTPRequestHandler):
                     break
                 except TokenExpiredError as e:
                     # 401 anywhere in the pipeline → refresh token once, redo everything.
-                    if CONFIG.get("refresh_token"):
+                    old_tok = access_token
+                    if CONFIG.get("refresh_token") or _session_token_from_file():
                         log("401 → refreshing access token via refresh_token")
                         try:
                             access_token = get_access_token(force_refresh=True)
                         except Exception as re:
-                            raise RuntimeError(f"token refresh failed: {re}") from e
-                        log("Token refreshed, restarting pipeline")
-                        continue  # redo from step 1 with new token
+                            log(f"refresh failed: {re}")
+                            access_token = None
+                        if access_token and access_token != old_tok:
+                            log("Token refreshed, restarting pipeline")
+                            continue
+                    # token file ditolak → tandai mati sampai file diubah, lalu pakai fallback
+                    if _tf_cache["token"] and _tf_cache["mtime"] != _tf_dead["mtime"]:
+                        mark_token_file_dead()
+                        alt = get_access_token()
+                        if alt and alt != old_tok:
+                            access_token = alt
+                            log("pakai token fallback dari token_source")
+                            continue
                     self.send_json({
                         "error": {"message": "access token expired and no refresh_token configured — update config.json"},
                         "hint": "Get a fresh accessToken from https://chatgpt.com/api/auth/session, or set refresh_token",
