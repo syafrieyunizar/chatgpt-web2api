@@ -1,0 +1,13 @@
+services:
+  chatgpt-web2api:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6970:6970"
+      - "127.0.0.1:1455:1455"   # OAuth callback (browser on the same machine)
+    environment:
+      GATEWAY_ADMIN_PASSWORD: ${GATEWAY_ADMIN_PASSWORD:?set GATEWAY_ADMIN_PASSWORD (>= 12 chars)}
+    volumes:
+      - chatgpt-web2api-data:/data
+volumes:
+  chatgpt-web2api-data:

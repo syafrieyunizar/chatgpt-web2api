@@ -1,303 +1,219 @@
 # ChatGPT Web2API
 
-Scrape ChatGPT web (chatgpt.com) dan jadikan **[OI]-compatible API server** di localhost.
+Gateway **kompatibel OpenAI** untuk akun ChatGPT web (chatgpt.com), dengan **dashboard**, **login lewat browser**, **pool multi-akun + failover**, dan **log lengkap**.
 
-Konsep: **1 akun ChatGPT = 1 local port**. Mau pakai banyak akun? Jalankan banyak instance, masing-masing dengan config dan port sendiri.
+v2 mengganti total model lama (cookie/token manual, 1 akun = 1 port). Sekarang **satu proses, satu port, banyak akun**.
+
+| | v1 | v2 |
+|---|---|---|
+| Tambah akun | Salin `accessToken` ke `config.json`, restart | Klik **Login dengan ChatGPT** di dashboard |
+| Banyak akun | 1 instance + 1 port + 1 service per akun | Semua akun di satu port, dirotasi otomatis |
+| Token kedaluwarsa | Ambil ulang manual | Refresh otomatis (OAuth refresh token) |
+| Akun kena limit | Request gagal | Cooldown + failover ke akun lain |
+| Log | `journalctl` | Log request + log sistem di dashboard |
+| API key | Teks polos di config | Dibuat di dashboard, disimpan sebagai hash SHA-256 |
 
 ## Fitur
 
-- Endpoint [OI]-compatible: `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`
-- Streaming (SSE) & non-streaming
-- Bypass anti-bot: browser impersonation (`curl_cffi`), proof-of-work solver, sentinel token
-- File attachment: TXT/PDF/DOCX/XLSX di-parse lokal jadi teks, gambar di-upload
-- Multi-instance: 1 akun 1 port, jalan berdampingan
-- Token fleksibel: `access_token` statis, file token (`token_file`), atau baca otomatis dari SQLite router (`token_source`)
-- Auto-refresh token via `sessionToken` (cookie `__Secure-next-auth.session-token`), plus fallback kalau token file ditolak
-- Katalog model mengikuti model ChatGPT terbaru (default `gpt-6.2`)
+- Endpoint: `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/responses`, streaming SSE
+- **Login browser**: OAuth 2.0 + PKCE di halaman resmi OpenAI. Password ChatGPT tidak pernah lewat gateway
+- **Pool akun**: round robin / least used / fill first, prioritas per akun, batas request bersamaan per akun
+- **Failover**: 429, 403 anti-bot, 5xx, dan token ditolak dicoba ke akun lain; akun bermasalah diberi cooldown
+- **Token**: refresh otomatis sebelum kedaluwarsa, refresh ulang saat 401, status "perlu login ulang" bila refresh gagal
+- **Dashboard** (`/admin/`): Ringkasan, Akun, Log request, Log sistem, Setup klien, Playground, API key, Pengaturan. Bahasa Indonesia/English, tema terang/gelap, responsif
+- **Log lengkap**: tiap request mencatat akun, setiap percobaan per akun, failover, TTFB, durasi, estimasi token, key, IP klien. Isi prompt/balasan opsional (mati secara default)
+- Lampiran TXT/PDF/DOCX/XLSX di-parse lokal, gambar di-upload (sama seperti v1)
+- Bypass anti-bot: `curl_cffi` impersonation, proof-of-work, sentinel token
+- Keamanan: password admin scrypt, cookie HttpOnly + SameSite=Strict, CSRF, cek Origin, state file mode `0600`
 
-## Requirements
+## Instalasi
 
-- Python 3.9+
-- Akun ChatGPT (free/plus)
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-```
-
-## Cara Ambil Token
-
-1. Login ke https://chatgpt.com di browser
-2. Buka https://chatgpt.com/api/auth/session
-3. Halaman menampilkan JSON (abaikan banner warning di atasnya)
-4. Ambil:
-   - `accessToken` → jadi `access_token` di config
-   - `sessionToken` → jadi `refresh_token` di config (opsional, untuk auto-refresh)
-
-Token berlaku terbatas (access token ~10 hari). Kalau expired, ambil ulang dan update config, lalu restart service.
-
-> `sessionToken` adalah JWE NextAuth (`alg: "dir"`), bukan OAuth `refresh_token` Auth0. Bridge mendeteksinya dan menukarnya lewat `GET /api/auth/session` memakai cookie `__Secure-next-auth.session-token`.
-
-### Sumber token selain config
-
-Ada dua cara tambahan supaya token tidak perlu diedit manual di `config.json`:
-
-**`token_file`** — path file teks (mode 600) berisi JSON `/api/auth/session` mentah atau `accessToken` mentah. Baris diawali `#` diabaikan. File dibaca ulang otomatis begitu isinya berubah (mtime), tanpa restart.
-
-```json
-"token_file": "/home/ubuntu/.secrets/chatgpt-web2api-session.txt"
-```
-
-Kalau token dari file ditolak server (`401 token_revoked`), bridge menandai token itu mati dan memakai sumber lain sampai file diubah.
-
-**`token_source`** — baca `accessToken` langsung dari SQLite router yang menyimpan akun Codex, di-cache per `ttl` detik:
-
-```json
-"token_source": {
-  "sqlite": "/home/ubuntu/.9router/db/data.sqlite",
-  "provider": "codex",
-  "ttl": 60
-}
-```
-
-Urutan prioritas: `token_file` → `token_source` → `refresh_token` (config) → `access_token` (config).
-
-## Setup Instance Pertama (port 6970)
-
-### 1. Buat config
+Butuh Python 3.9+.
 
 ```bash
-cp config.example.json config.json
-nano config.json
+git clone https://github.com/syafrieyunizar/chatgpt-web2api.git
 ```
-
-Isi minimal:
-
-```json
-{
-  "port": 6970,
-  "host": "0.0.0.0",
-  "api_keys": ["sk-chatgpt"],
-  "access_token": "eyJhbG...dari accessToken",
-  "refresh_token": "eyJhbG...dari sessionToken",
-  "default_model": "gpt-6.2",
-  "impersonate": "safari15_3",
-  "proxy": null
-}
-```
-
-> `api_keys` bebas — ini key yang dipakai client untuk mengakses server Anda.
-
-### 2. Test jalan manual
 
 ```bash
-.venv/bin/python3 chatgpt_web2api.py --config config.json --port 6970
+cd chatgpt-web2api && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
-
-Buka terminal lain:
 
 ```bash
-curl http://localhost:6970/health
+.venv/bin/python3 chatgpt_web2api.py
 ```
 
-Kalau muncul `{"status":"ok",...}` berarti jalan. Stop dengan `Ctrl+C`.
+Buka **http://127.0.0.1:6970/admin/**, lalu:
 
-### 3. Pasang systemd (auto-start)
+1. **Akun → Login dengan ChatGPT** → login di tab OpenAI
+2. **API key → Buat key** → simpan key (`sk-c2a-…`, hanya tampil sekali)
+3. **Setup klien** → salin base URL dan contoh konfigurasi
+
+Opsi CLI:
+
+| Opsi | Env | Default |
+|---|---|---|
+| `--host` | `GATEWAY_HOST` | `0.0.0.0` |
+| `--port` | `GATEWAY_PORT` | `6970` |
+| `--data-dir` | `GATEWAY_DATA_DIR` | `./data` |
+| — | `GATEWAY_ADMIN_PASSWORD` | — (password admin, min. 12 karakter) |
+| — | `GATEWAY_CALLBACK_HOST` | — (`0.0.0.0` di Docker) |
+
+## Akses dashboard dari jaringan (VPS)
+
+Tanpa password, dashboard **hanya** bisa dibuka dari mesin yang sama (localhost). Untuk akses remote, set password dulu:
 
 ```bash
-mkdir -p ~/.config/systemd/user
-nano ~/.config/systemd/user/chatgpt-web2api.service
+.venv/bin/python3 chatgpt_web2api.py set-password
 ```
 
-Isi:
+Atau set env `GATEWAY_ADMIN_PASSWORD`. Bisa juga dari **Pengaturan → Password admin** saat membuka dashboard di localhost (mis. lewat `ssh -L 6970:127.0.0.1:6970 user@vps`).
+
+Di belakang reverse proxy HTTPS, kirim `X-Forwarded-Proto: https` agar cookie memakai flag `Secure`.
+
+## Cara kerja login browser
+
+Gateway memakai client OAuth publik milik Codex CLI resmi. Redirect-nya terdaftar tetap ke `http://localhost:1455/auth/callback`.
+
+- **Browser di mesin yang sama dengan gateway**: gateway mendengarkan port 1455 dan login selesai otomatis.
+- **Gateway di server**: setelah login, browser membuka `localhost:1455` dan menampilkan "tidak bisa terhubung". Itu normal. Salin URL lengkap dari address bar, tempel di dialog **Selesaikan login**.
+
+Token (access, refresh, id) tersimpan di `data/state.json` (mode `0600`). Refresh token OAuth berotasi; gateway selalu menyimpan yang terbaru.
+
+**Cadangan:** **Akun → Import session** menerima JSON dari `https://chatgpt.com/api/auth/session` (atau `accessToken` mentah). Akun dengan `sessionToken` bisa auto-refresh lewat cookie; yang hanya `accessToken` tidak.
+
+## Migrasi dari v1
+
+```bash
+.venv/bin/python3 chatgpt_web2api.py import-config config.json
+```
+
+Mengimpor `access_token`/`refresh_token` (sebagai akun), `api_keys` (sebagai API key), dan pengaturan (`default_model`, `proxy`, `impersonate`, dll.). Ulangi untuk `config-6971.json` dst., lalu matikan service lama per port:
+
+```bash
+systemctl --user disable --now chatgpt-web2api-6971
+```
+
+Klien lama tetap jalan dengan API key yang sama. Arahkan semua klien ke port 6970.
+
+## systemd
+
+`~/.config/systemd/user/chatgpt-web2api.service`:
 
 ```ini
 [Unit]
-Description=ChatGPT Web2API (port 6970)
+Description=ChatGPT Web2API
 After=network-online.target
 
 [Service]
-Type=simple
 WorkingDirectory=/home/ubuntu/chatgpt-web2api
-ExecStart=/home/ubuntu/chatgpt-web2api/.venv/bin/python3 /home/ubuntu/chatgpt-web2api/chatgpt_web2api.py --config /home/ubuntu/chatgpt-web2api/config.json --port 6970
+ExecStart=/home/ubuntu/chatgpt-web2api/.venv/bin/python3 chatgpt_web2api.py --data-dir /home/ubuntu/chatgpt-web2api/data
 Restart=always
 RestartSec=5
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=default.target
 ```
 
-> Sesuaikan path `/home/ubuntu/chatgpt-web2api` dengan lokasi clone Anda.
+```bash
+systemctl --user daemon-reload && systemctl --user enable --now chatgpt-web2api
+```
 
-Aktifkan:
+## Docker
 
 ```bash
-systemctl --user daemon-reload
-systemctl --user enable --now chatgpt-web2api
-systemctl --user status chatgpt-web2api
+read -r -s -p 'Admin password (>= 12 chars): ' GATEWAY_ADMIN_PASSWORD; echo; export GATEWAY_ADMIN_PASSWORD
 ```
-
-## Tambah Akun Kedua (port 6971, 6972, ...)
-
-Alur sama persis — yang beda cuma **file config**, **port**, dan **nama service**.
-
-### 1. Buat config baru
 
 ```bash
-cp config.example.json config-6971.json
-nano config-6971.json
+docker compose up -d --build
 ```
 
-Ganti:
+Data tersimpan di volume `chatgpt-web2api-data`. Port 6970 dan 1455 hanya dipublish ke `127.0.0.1`.
 
-- `"port": 6971`
-- `access_token` / `refresh_token` → token akun kedua (login akun itu dulu di browser, ulangi cara ambil token)
-- `api_keys` → boleh sama atau beda dengan instance pertama
+## Pakai dari klien
 
-### 2. Buat service baru
-
-```bash
-nano ~/.config/systemd/user/chatgpt-web2api-6971.service
-```
-
-```ini
-[Unit]
-Description=ChatGPT Web2API (port 6971)
-After=network-online.target
-
-[Service]
-Type=simple
-WorkingDirectory=/home/ubuntu/chatgpt-web2api
-ExecStart=/home/ubuntu/chatgpt-web2api/.venv/bin/python3 /home/ubuntu/chatgpt-web2api/chatgpt_web2api.py --config /home/ubuntu/chatgpt-web2api/config-6971.json --port 6971
-Restart=always
-RestartSec=5
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=default.target
-```
-
-### 3. Aktifkan
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable --now chatgpt-web2api-6971
-```
-
-### 4. Verifikasi
-
-```bash
-ss -ltnp | grep 697
-curl http://localhost:6971/health
-```
-
-Untuk akun ketiga: ulangi dengan `config-6972.json`, port 6972, service `chatgpt-web2api-6972.service`, dst.
-
-## Pakai dari Client (Cherry Studio, ChatBox, dll)
-
-| Field | Instance 1 | Instance 2 |
-|---|---|---|
-| Base URL | `http://localhost:6970/v1` | `http://localhost:6971/v1` |
-| API Key | `api_keys` di `config.json` | `api_keys` di `config-6971.json` |
-
-## Test API
-
-```bash
-curl http://localhost:6970/v1/chat/completions \
-  -H "Authorization: Bearer sk-chatgpt" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "gpt-6.2",
-    "messages": [{"role": "user", "content": "Halo"}],
-    "stream": false
-  }'
-```
-
-Streaming: set `"stream": true` — response berupa SSE.
-
-File attachment (parse lokal): kirim content bertipe `file` dengan `file_data` (data URL) atau `file_url`:
-
-```json
-{
-  "model": "gpt-6.2",
-  "messages": [{
-    "role": "user",
-    "content": [
-      {"type": "text", "text": "Ringkas file ini"},
-      {"type": "file", "file": {"file_url": "https://example.com/laporan.pdf", "filename": "laporan.pdf"}}
-    ]
-  }]
-}
-```
-
-TXT/PDF/DOCX/XLSX di-extract jadi teks dan disisipkan ke prompt. Gambar (JPG/PNG/GIF/WebP) di-upload sebagai multimodal.
-
-## Config Reference
-
-| Field | Default | Keterangan |
-|---|---|---|
-| `port` | 6970 | Port server |
-| `host` | 0.0.0.0 | Bind address |
-| `api_keys` | [] | Daftar API key untuk autentikasi client (kosong = tanpa auth) |
-| `access_token` | — | `accessToken` dari /api/auth/session |
-| `refresh_token` | — | `sessionToken` dari /api/auth/session (opsional) |
-| `token_file` | — | Path file token (JSON sesi atau accessToken mentah); dibaca ulang saat berubah |
-| `token_source` | — | `{sqlite, provider, ttl}` untuk baca token dari DB router (opsional) |
-| `default_model` | gpt-6.2 | Model default kalau request tidak menyebut model |
-| `impersonate` | safari15_3 | Browser fingerprint untuk curl_cffi |
-| `proxy` | null | Proxy untuk request ke ChatGPT, mis. `socks5://127.0.0.1:40000` |
-| `history_disabled` | true | Tidak simpan chat ke history akun |
-| `file_mode` | parse | `parse` = extract teks lokal; `upload` = upload file ke ChatGPT |
-| `log_requests` | true | Log request ke stderr/journal |
-| `retry_attempts` | 3 | Retry kalau error transient (429/5xx) |
-| `request_timeout_sec` | 120 | Timeout request ke ChatGPT |
-
-## Models
-
-Katalog diambil dari `GET https://chatgpt.com/backend-api/models` (mengikuti akun yang dipakai). Default: **`gpt-6.2`**.
-
-| Nama | Slug | Keterangan |
-|---|---|---|
-| `gpt-6.2` / `gpt-6-2` | `gpt-6-2` | GPT-6.2, default, reasoning auto |
-| `gpt-6.2-instant` | `gpt-6-2-instant` | GPT-6.2 Instant, tanpa reasoning |
-| `gpt-6.2-thinking` | `gpt-6-2-thinking` | GPT-6.2 Thinking (effort standard/extended) |
-| `gpt-6`, `gpt-6-instant`, `gpt-6-thinking`, `gpt-6-mini`, `gpt-6-t-mini` | slug sama | Generasi GPT-6 |
-| `gpt-5.6` (`gpt-5-6`), `gpt-5.6-instant`, `gpt-5.6-thinking`, `gpt-5.6-mini`, `gpt-5.6-t-mini` | `gpt-5-6*` | Generasi 5.6 (legacy, deprecated 23 Des 2026) |
-| `gpt-6.3-astra-wm`, `gpt-6.2-astra-wm`, `gpt-6.2-sol-wm`, `gpt-6.1-terra-wm`, `gpt-6.1-sol-wm`, `gpt-6-astra-wm`, `gpt-6-luna-wm`, `gpt-6-sol-wm`, `gpt-5.6-sol-wm`, `gpt-5.6-terra-wm`, `gpt-5.6-luna-wm` | slug sama | Varian `-wm` (work mode), reasoning, 262k token |
-| `research` | `research` | Deep Research (di sini jadi chat biasa) |
-| `gpt-5.6-luna`, `gpt-5.6-luna-mini` | `gpt-5-6`, `gpt-5-6-mini` | Alias lama dipertahankan |
-
-Arti suffix:
-
-- `-instant` → `reasoning_type: none`, jawab langsung, paling cepat
-- `-thinking` → `reasoning_type: reasoning`, budget token lebih besar
-- `-mini` / `-t-mini` → varian kecil; `t-mini` = thinking mini
-- `-wm` → *work mode model* (artefak/dokumen)
-
-Cek daftar live: `curl http://localhost:6970/v1/models`
-
-## Troubleshooting
-
-| Masalah | Solusi |
+| Field | Nilai |
 |---|---|
-| `address already in use` | `fuser -k 6970/tcp` atau ganti port di config + service |
-| 401 token expired | Ambil token baru dari /api/auth/session, update config, `systemctl --user restart <service>` |
-| 401 `token_revoked` | Sesi sudah diinvalidasi server; ambil ulang JSON dari browser setelah reload. Kalau `token_file`, bridge otomatis fallback ke sumber lain |
-| 403 unusual activity | Request terdeteksi sebagai bot; biasanya sementara. Tunggu 1–2 jam, pastikan tidak pakai proxy yang di-flag, atau ganti IP |
-| 403 conversation tanpa PoW | Pipeline wajib menyelesaikan proof-of-work (`openai-sentinel-proof-token`); jangan kirim chat token tanpa proof |
-| Log service | `journalctl --user -u chatgpt-web2api -f` |
-| Dependencies | `.venv/bin/pip install -r requirements.txt` |
+| Base URL | `http://127.0.0.1:6970/v1` |
+| API key | key dari halaman **API key** |
+| Model | `gpt-6.2` (default) atau lihat `GET /v1/models` |
 
-## ⚠️ Security
+```bash
+curl http://127.0.0.1:6970/v1/chat/completions \
+  -H "Authorization: Bearer $CHATGPT_WEB2API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-6.2","messages":[{"role":"user","content":"Halo"}],"stream":true}'
+```
 
-- **Jangan commit `config*.json`** — sudah ada di `.gitignore`
-- Config berisi token sensitif, jangan share
-- `api_keys` = akses ke server Anda. Kalau host `0.0.0.0`, pastikan pakai API key dan/atau firewall
-- Rotate token secara berkala
+Codex CLI (`~/.codex/config.toml`):
 
-## License
+```toml
+model = "gpt-6.2"
+model_provider = "chatgpt_web2api"
 
-MIT
+[model_providers.chatgpt_web2api]
+name = "ChatGPT Web2API"
+base_url = "http://127.0.0.1:6970/v1"
+env_key = "CHATGPT_WEB2API_KEY"
+wire_api = "responses"
+```
+
+Lampiran: kirim part `{"type":"file","file":{"file_data":"data:…","filename":"x.pdf"}}` atau `image_url`.
+
+Model baru yang belum ada di katalog: tambahkan slug-nya di **Pengaturan → Slug model tambahan**.
+
+## Endpoint lain
+
+| Endpoint | Keterangan |
+|---|---|
+| `GET /health` | Status proses + jumlah akun |
+| `GET /ready` | `200` bila ada akun yang bisa melayani, `503` bila tidak |
+| `/admin/` | Dashboard |
+| `/admin/api/*` | API dashboard (butuh sesi admin + CSRF) |
+
+## Kode error
+
+| Code | Arti |
+|---|---|
+| `NO_API_KEYS` / `INVALID_API_KEY` | Buat key di dashboard / key salah |
+| `NO_ACCOUNTS` | Belum ada akun |
+| `NO_ELIGIBLE_ACCOUNTS` | Semua akun nonaktif, cooldown, atau perlu login ulang |
+| `ACCOUNTS_BUSY` / `GATEWAY_BUSY` | Batas request bersamaan tercapai |
+| `RATE_LIMITED` | Semua akun yang dicoba kena 429 |
+| `UPSTREAM_BLOCKED` | 403 anti-bot; ganti IP/proxy atau tunggu |
+| `TOKEN_REJECTED` | Token ditolak dan refresh gagal; login ulang akun |
+
+Detail tiap kegagalan ada di **Log request** (klik baris) dan **Log sistem**.
+
+## Struktur
+
+```
+chatgpt_web2api.py     entry point (serve, set-password, import-config)
+web2api/
+  server.py            HTTP, /v1, /admin/api, failover
+  chatgpt.py           klien chatgpt.com (PoW, sentinel, upload, SSE)
+  oauth.py             login browser OAuth + PKCE, refresh token
+  pool.py              pool akun, cooldown, refresh otomatis
+  store.py             state (akun, key, pengaturan) di data/state.json
+  security.py          password admin, sesi, CSRF
+  logs.py              log request + log sistem (JSONL)
+  admin/               dashboard (HTML/CSS/JS tanpa build)
+tests/                 test offline (upstream palsu)
+DESIGN.md              design system dashboard
+```
+
+Test:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+## Keamanan
+
+- `data/` berisi token akun. Jangan commit, jangan bagikan (sudah di `.gitignore`).
+- Biarkan **Wajib API key** menyala bila port bisa diakses dari jaringan.
+- Isi prompt/balasan tidak dicatat kecuali **Simpan isi prompt & balasan** dinyalakan.
+
+## Lisensi
+
+MIT. Proyek tidak resmi; tidak berafiliasi dengan OpenAI. Gunakan dengan akun milik sendiri dan patuhi ketentuan layanan OpenAI.
