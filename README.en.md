@@ -158,7 +158,6 @@ Built-in catalog (use `GET /v1/models` for the live list):
 | `gpt-6.2` | Default, automatic reasoning |
 | `gpt-6.2-instant` / `gpt-6.2-thinking` | No reasoning / deeper reasoning |
 | `gpt-6`, `gpt-6-instant`, `gpt-6-thinking`, `gpt-6-mini`, `gpt-6-t-mini` | GPT-6 generation |
-| `gpt-5.6`, `gpt-5.6-instant`, `gpt-5.6-thinking`, `gpt-5.6-mini`, `gpt-5.6-t-mini` | 5.6 generation (legacy) |
 | `gpt-6.3-astra-wm`, `gpt-6.2-sol-wm`, … | `-wm` (work mode) variants |
 | `research` | Deep Research (treated as plain chat) |
 
