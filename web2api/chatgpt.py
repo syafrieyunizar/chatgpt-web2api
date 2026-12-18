@@ -58,11 +58,6 @@ MODELS = {
     "gpt-6-thinking": {"slug": "gpt-6-thinking", "desc": "GPT-6 Thinking"},
     "gpt-6-mini": {"slug": "gpt-6-mini", "desc": "GPT-6 Mini"},
     "gpt-6-t-mini": {"slug": "gpt-6-t-mini", "desc": "GPT-6 Thinking Mini"},
-    "gpt-5.6": {"slug": "gpt-5-6", "desc": "GPT-5.6 Sol"},
-    "gpt-5.6-instant": {"slug": "gpt-5-6-instant", "desc": "GPT-5.6 Instant"},
-    "gpt-5.6-thinking": {"slug": "gpt-5-6-thinking", "desc": "GPT-5.6 Thinking"},
-    "gpt-5.6-mini": {"slug": "gpt-5-6-mini", "desc": "GPT-5.6 Mini"},
-    "gpt-5.6-t-mini": {"slug": "gpt-5-6-t-mini", "desc": "GPT-5.6 Thinking Mini"},
     "gpt-6.3-astra-wm": {"slug": "gpt-6.3-astra-wm", "desc": "GPT-6.3 Astra (work mode)"},
     "gpt-6.2-astra-wm": {"slug": "gpt-6.2-astra-wm", "desc": "GPT-6.2 Astra (work mode)"},
     "gpt-6.2-sol-wm": {"slug": "gpt-6.2-sol-wm", "desc": "GPT-6.2 Sol (work mode)"},
@@ -71,9 +66,6 @@ MODELS = {
     "gpt-6-astra-wm": {"slug": "gpt-6-astra-wm", "desc": "GPT-6 Astra (work mode)"},
     "gpt-6-luna-wm": {"slug": "gpt-6-luna-wm", "desc": "GPT-6 Luna (work mode)"},
     "gpt-6-sol-wm": {"slug": "gpt-6-sol-wm", "desc": "GPT-6 Sol (work mode)"},
-    "gpt-5.6-sol-wm": {"slug": "gpt-5.6-sol-wm", "desc": "GPT-5.6 Sol (work mode)"},
-    "gpt-5.6-terra-wm": {"slug": "gpt-5.6-terra-wm", "desc": "GPT-5.6 Terra (work mode)"},
-    "gpt-5.6-luna-wm": {"slug": "gpt-5.6-luna-wm", "desc": "GPT-5.6 Luna (work mode)"},
     "research": {"slug": "research", "desc": "Deep Research (plain chat)"},
 }
 
@@ -82,13 +74,6 @@ MODEL_ALIASES = {
     "gpt-6-2": "gpt-6.2",
     "gpt-6-2-instant": "gpt-6.2-instant",
     "gpt-6-2-thinking": "gpt-6.2-thinking",
-    "gpt-5-6": "gpt-5.6",
-    "gpt-5-6-instant": "gpt-5.6-instant",
-    "gpt-5-6-thinking": "gpt-5.6-thinking",
-    "gpt-5-6-mini": "gpt-5.6-mini",
-    "gpt-5-6-t-mini": "gpt-5.6-t-mini",
-    "gpt-5.6-luna": "gpt-5.6",
-    "gpt-5.6-luna-mini": "gpt-5.6-mini",
 }
 
 

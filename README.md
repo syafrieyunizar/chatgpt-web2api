@@ -158,7 +158,6 @@ Katalog bawaan (`GET /v1/models` untuk daftar langsung):
 | `gpt-6.2` | Default, reasoning otomatis |
 | `gpt-6.2-instant` / `gpt-6.2-thinking` | Tanpa reasoning / reasoning lebih dalam |
 | `gpt-6`, `gpt-6-instant`, `gpt-6-thinking`, `gpt-6-mini`, `gpt-6-t-mini` | Generasi GPT-6 |
-| `gpt-5.6`, `gpt-5.6-instant`, `gpt-5.6-thinking`, `gpt-5.6-mini`, `gpt-5.6-t-mini` | Generasi 5.6 (legacy) |
 | `gpt-6.3-astra-wm`, `gpt-6.2-sol-wm`, … | Varian `-wm` (work mode) |
 | `research` | Deep Research (diperlakukan sebagai chat biasa) |
 
