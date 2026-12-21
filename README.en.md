@@ -77,6 +77,7 @@ All screenshots use demo data.
 - **Browser sign-in**: OAuth 2.0 + PKCE on the official OpenAI page. Your ChatGPT password never passes through the gateway.
 - **Multi-account pool**: round robin, least used or fill first; per-account priority; per-account concurrency limit.
 - **Failover**: 429, anti-bot 403, 5xx and rejected tokens are retried on another account; troubled accounts cool down.
+- **Usage left & billing**: each account card shows the remaining quota per window (for example 5-hour and weekly) with reset times, credits and the ChatGPT subscription end date. Updated every 15 minutes (configurable in Settings), when an account hits a limit, or with **Check all usage**.
 - **Automatic tokens**: refresh before expiry and on 401; "sign-in required" status when refresh fails.
 - **Dashboard** `/admin/`: Overview, Accounts, Request log, System log, Client setup, Playground, API keys, Settings. Indonesian/English, light/dark, responsive.
 - **Full logs**: every request records the account, per-account attempts, failovers, TTFB, duration, estimated tokens, key and client IP. Prompt/reply previews are optional (off by default).
@@ -91,6 +92,7 @@ All screenshots use demo data.
 | Many accounts | 1 instance + 1 port + 1 service each | All accounts on one port |
 | Expired token | Fetch again by hand | Automatic refresh |
 | Account rate limited | Request fails | Cooldown + failover |
+| Remaining quota | Not visible | Usage-left bars + billing end date per account |
 | Logs | `journalctl` | Request log + system log in the dashboard |
 | API key | Plain text in config | Created in the dashboard, stored hashed |
 

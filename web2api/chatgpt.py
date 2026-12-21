@@ -604,6 +604,135 @@ class ChatGPTClient:
             raise classify(r.status_code, r.text, "models")
         return [m.get("slug") for m in (r.json().get("models") or []) if m.get("slug")]
 
+    def usage(self):
+        """Usage limits, the same payload the Codex CLI reads (/wham/usage)."""
+        r = self.session.get(HOST_URL + "/backend-api/wham/usage", headers=self._headers(), timeout=20)
+        if r.status_code != 200:
+            raise classify(r.status_code, r.text, "usage")
+        return r.json()
+
+    def accounts_check(self):
+        """Workspaces and their subscription entitlement (billing expiry)."""
+        r = self.session.get(HOST_URL + "/backend-api/accounts/check/v4-2023-04-27",
+                             headers=self._headers(), timeout=20)
+        if r.status_code != 200:
+            raise classify(r.status_code, r.text, "accounts_check")
+        return r.json()
+
+
+# ─── Usage / subscription parsing (defensive: fields are undocumented) ──────
+
+def iso_time(value):
+    """Epoch seconds/ms or an ISO string -> ISO 8601 UTC string, else None."""
+    if value in (None, "", 0):
+        return None
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.replace(".", "", 1).isdigit()):
+        num = float(value)
+        if num > 1e12:
+            num /= 1000
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(num))
+    if isinstance(value, str):
+        text = value.strip().replace(" ", "T")
+        if text.endswith("+00:00"):
+            text = text[:-6] + "Z"
+        if len(text) >= 19:
+            return text[:19] + "Z"
+    return None
+
+
+def _window(name, snap, label=None):
+    if not isinstance(snap, dict):
+        return None
+    try:
+        used = float(snap.get("used_percent") or 0)
+    except (TypeError, ValueError):
+        return None
+    used = max(0.0, min(100.0, used))
+    reset_at = iso_time(snap.get("reset_at"))
+    if not reset_at and snap.get("reset_after_seconds") is not None:
+        try:
+            reset_at = iso_time(time.time() + float(snap["reset_after_seconds"]))
+        except (TypeError, ValueError):
+            reset_at = None
+    try:
+        window_sec = int(snap.get("limit_window_seconds") or 0) or None
+    except (TypeError, ValueError):
+        window_sec = None
+    return {"name": name, "label": label, "usedPercent": round(used, 1),
+            "remainingPercent": round(100.0 - used, 1), "windowSec": window_sec, "resetAt": reset_at}
+
+
+def parse_usage(raw):
+    """/wham/usage payload -> compact summary stored on the account."""
+    if not isinstance(raw, dict):
+        return None
+    out = {"plan": raw.get("plan_type"), "windows": [], "allowed": None, "limitReached": None,
+           "credits": None, "reachedType": None}
+    rl = raw.get("rate_limit")
+    if isinstance(rl, dict):
+        out["allowed"] = rl.get("allowed")
+        out["limitReached"] = rl.get("limit_reached")
+        for key in ("primary_window", "secondary_window"):
+            w = _window(key.split("_")[0], rl.get(key))
+            if w:
+                out["windows"].append(w)
+    for extra in raw.get("additional_rate_limits") or []:
+        if not isinstance(extra, dict):
+            continue
+        name = extra.get("limit_name") or extra.get("metered_feature") or "extra"
+        details = extra.get("rate_limit") or {}
+        for key in ("primary_window", "secondary_window"):
+            w = _window(f"{name}:{key.split('_')[0]}", details.get(key), name)
+            if w:
+                out["windows"].append(w)
+    credits = raw.get("credits")
+    if isinstance(credits, dict):
+        out["credits"] = {"hasCredits": bool(credits.get("has_credits")),
+                          "unlimited": bool(credits.get("unlimited")),
+                          "balance": credits.get("balance")}
+    reached = raw.get("rate_limit_reached_type")
+    if isinstance(reached, dict):
+        out["reachedType"] = reached.get("type")
+    return out
+
+
+def parse_subscription(raw, account_id=None):
+    """/accounts/check payload -> {plan, active, expiresAt, willRenew, ...} for one workspace."""
+    if not isinstance(raw, dict):
+        return None
+    accounts = raw.get("accounts")
+    entry = None
+    if isinstance(accounts, dict):
+        entry = accounts.get(account_id) if account_id else None
+        if entry is None:
+            entry = accounts.get("default")
+        if entry is None:
+            ordering = raw.get("account_ordering") or list(accounts)
+            entry = accounts.get(ordering[0]) if ordering else None
+    elif isinstance(accounts, list):
+        entry = next((a for a in accounts if isinstance(a, dict) and
+                      (a.get("id") == account_id or (a.get("account") or {}).get("account_id") == account_id)), None)
+        entry = entry or (accounts[0] if accounts else None)
+    if not isinstance(entry, dict):
+        return None
+    ent = entry.get("entitlement") or {}
+    last = entry.get("last_active_subscription") or {}
+    acct = entry.get("account") or {}
+    out = {
+        "plan": ent.get("subscription_plan") or acct.get("plan_type") or entry.get("plan_type"),
+        "active": ent.get("has_active_subscription"),
+        "expiresAt": iso_time(ent.get("expires_at") or ent.get("active_until")),
+        "renewsAt": iso_time(ent.get("renews_at")),
+        "cancelsAt": iso_time(ent.get("cancels_at")),
+        "willRenew": last.get("will_renew") if "will_renew" in last else ent.get("will_renew"),
+        "billingPeriod": ent.get("billing_period"),
+        "billingCurrency": ent.get("billing_currency"),
+        "origin": last.get("purchase_origin_platform"),
+        "delinquent": ent.get("is_delinquent"),
+    }
+    out = {k: v for k, v in out.items() if v is not None}
+    return out or None
+
 
 # ─── SSE parsing ─────────────────────────────────────────────────────────────
 
