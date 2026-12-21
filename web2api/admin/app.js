@@ -157,6 +157,7 @@ function ago(iso) {
 function when(iso) { return iso ? h('time', { datetime: iso, title: new Date(iso).toLocaleString() }, ago(iso)) : '—'; }
 const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString(S.lang === 'en' ? 'en-US' : 'id-ID', { hour12: false }) : '—');
 function uptime(sec) { const d = Math.floor(sec / 86400), hr = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60); return d ? `${d}d ${hr}h` : hr ? `${hr}h ${m}m` : `${m}m`; }
+const dateOnly = (iso) => (iso ? new Date(iso).toLocaleDateString(S.lang === 'en' ? 'en-US' : 'id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 const initials = (a) => ((a.label || a.email || '?').trim()[0] || '?').toUpperCase();
 
 function accountState(a) {
@@ -317,6 +318,7 @@ function routeActions() {
   switch (S.route) {
     case 'overview': return [live(), btn(L('Muat ulang', 'Refresh'), (e) => busy(e.currentTarget, () => load(true)), { iconName: 'refresh' })];
     case 'accounts': return [
+      btn(L('Cek usage semua', 'Check all usage'), refreshUsageAll, { iconName: 'refresh', id: 'usage-all', disabled: !S.accounts?.length }),
       btn(L('Refresh semua token', 'Refresh all tokens'), refreshAll, { iconName: 'refresh', id: 'refresh-all', disabled: !S.accounts?.length }),
       btn(L('Import session', 'Import session'), () => importDialog(), { id: 'import-session' }),
       btn(L('Login dengan ChatGPT', 'Sign in with ChatGPT'), () => signInDialog(), { kind: 'primary', iconName: 'plus', id: 'sign-in' })];
@@ -421,6 +423,74 @@ function accountsPage() {
     h('div', { class: 'row' }, btn(L('Login dengan ChatGPT', 'Sign in with ChatGPT'), () => signInDialog(), { kind: 'primary', iconName: 'plus' }), btn(L('Import session JSON', 'Import session JSON'), () => importDialog()))));
   return h('div', { class: 'grid cards' }, list.map(accountCard));
 }
+// ── usage limits and billing ──────────────────────────────────────────────
+function windowName(w) {
+  const sec = w.windowSec || 0;
+  let base;
+  if (sec === 604800) base = L('Mingguan', 'Weekly');
+  else if (sec && sec % 86400 === 0) base = sec === 86400 ? L('Harian', 'Daily') : L(`${sec / 86400} hari`, `${sec / 86400}-day`);
+  else if (sec && sec >= 3600) base = L(`${Math.round(sec / 3600)} jam`, `${Math.round(sec / 3600)}-hour`);
+  else if (sec) base = L(`${Math.round(sec / 60)} menit`, `${Math.round(sec / 60)}-min`);
+  else base = w.name.endsWith('secondary') ? L('Sekunder', 'Secondary') : L('Utama', 'Primary');
+  return w.label ? `${w.label} · ${base}` : base;
+}
+function usageTone(pct) { return pct <= 10 ? 'err' : pct <= 25 ? 'warn' : 'ok'; }
+function usageRow(w) {
+  const left = Math.max(0, Math.min(100, w.remainingPercent ?? 100 - (w.usedPercent || 0)));
+  const tone = usageTone(left), name = windowName(w);
+  return h('div', { class: 'usage-row' },
+    h('div', { class: 'usage-line' }, h('span', {}, name), h('b', { class: `tone-${tone}` }, L(`${Math.round(left)}% sisa`, `${Math.round(left)}% left`))),
+    h('div', { class: `meter tone-${tone}`, role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(left)), 'aria-label': L(`Sisa usage ${name}`, `${name} usage left`) }, h('span', { style: { width: `${left}%` } })),
+    w.resetAt ? h('span', { class: 'usage-reset' }, L('Reset ', 'Resets '), when(w.resetAt)) : null);
+}
+function creditsText(c) {
+  if (!c || !(c.hasCredits || c.unlimited)) return null;
+  return c.unlimited ? L('Tak terbatas', 'Unlimited') : String(c.balance ?? '—');
+}
+function billingInfo(a) {
+  const sub = a.subscription || {};
+  const until = sub.expiresAt || sub.renewsAt || a.subscriptionUntil || null;
+  if (sub.active === false && !until) return h('span', { class: 'muted' }, L('Tidak ada langganan aktif', 'No active subscription'));
+  if (!until) return h('span', { class: 'muted' }, String(a.plan || '').toLowerCase() === 'free' ? L('Gratis, tanpa billing', 'Free, no billing') : L('Belum diketahui', 'Unknown'));
+  const past = Date.parse(until) < Date.now();
+  const renew = sub.willRenew === true ? L(' · diperpanjang otomatis', ' · auto-renews') : sub.willRenew === false ? L(' · tidak diperpanjang', ' · will not renew') : '';
+  return h('span', { class: past ? 'tone-err' : null }, h('time', { datetime: until, title: new Date(until).toLocaleString() }, dateOnly(until)), h('span', { class: 'muted' }, ` (${ago(until)})${renew}`));
+}
+function usageBlock(a, { all = false } = {}) {
+  const u = a.usage;
+  const windows = (u?.windows || []).filter((w) => all || !w.label);
+  const refresh = btn(null, (e) => refreshUsage(a, e.currentTarget), { size: 'sm', kind: 'quiet', iconName: 'refresh', title: L('Perbarui usage', 'Update usage'), disabled: !a.hasAccessToken });
+  const head = h('div', { class: 'usage-head' }, h('strong', {}, L('Sisa usage', 'Usage left')),
+    h('span', { class: 'small muted' }, a.usageCheckedAt ? when(a.usageCheckedAt) : L('belum dicek', 'not checked')), refresh);
+  let bodyEl;
+  if (windows.length) bodyEl = windows.map(usageRow);
+  else if (a.usageError) bodyEl = h('p', { class: 'small tone-err break' }, a.usageError);
+  else if (u) bodyEl = h('p', { class: 'small muted' }, u.limitReached ? L('Batas tercapai.', 'Limit reached.') : L('Tidak ada batas yang dilaporkan.', 'No limits reported.'));
+  else bodyEl = h('p', { class: 'small muted' }, L('Klik tombol perbarui untuk memuat sisa usage.', 'Use the update button to load remaining usage.'));
+  const credits = creditsText(u?.credits);
+  return h('div', { class: 'usage', role: 'group', 'aria-label': L('Usage dan billing', 'Usage and billing') }, head,
+    u?.limitReached ? h('div', { class: 'notice warn small' }, h('div', {}, L('Batas usage tercapai', 'Usage limit reached') + (u.reachedType ? ` · ${u.reachedType}` : ''))) : null,
+    bodyEl,
+    h('dl', { class: 'kv' },
+      h('dt', {}, L('Billing berakhir', 'Billing ends')), h('dd', {}, billingInfo(a)),
+      credits !== null ? [h('dt', {}, L('Kredit', 'Credits')), h('dd', {}, credits)] : null,
+      a.usageError && windows.length ? [h('dt', {}, L('Catatan', 'Note')), h('dd', { class: 'small break muted' }, a.usageError)] : null));
+}
+async function refreshUsage(a, b) {
+  await busy(b, async () => {
+    try { const r = await api(`/accounts/${a.id}/usage`, { method: 'POST' }); r.ok ? toast(L('Usage diperbarui.', 'Usage updated.')) : toast(L('Usage belum lengkap: ', 'Usage incomplete: ') + (r.error || ''), true); }
+    catch (e) { toast(errText(e), true); }
+    await load(true);
+  });
+}
+async function refreshUsageAll(e) {
+  await busy(e.currentTarget, async () => {
+    try { const r = await api('/accounts/usage-all', { method: 'POST' }); const vals = Object.values(r.results || {}); toast(L(`Usage ${vals.filter((v) => v.ok).length}/${vals.length} akun diperbarui.`, `Usage updated for ${vals.filter((v) => v.ok).length}/${vals.length} accounts.`), vals.some((v) => !v.ok)); }
+    catch (err) { toast(errText(err), true); }
+    await load(true);
+  });
+}
+
 function accountCard(a) {
   const [label, tone] = accountState(a);
   const cooling = a.cooldownUntil && Date.parse(a.cooldownUntil) > Date.now();
@@ -434,6 +504,7 @@ function accountCard(a) {
       h('div', {}, h('b', {}, num(a.requests || 0)), h('span', {}, L('Request', 'Requests'))),
       h('div', {}, h('b', {}, a.requests ? `${Math.round(((a.successes || 0) / a.requests) * 100)}%` : '—'), h('span', {}, L('Sukses', 'Success'))),
       h('div', {}, h('b', {}, `${a.active || 0}`), h('span', {}, L('Aktif', 'Active')))),
+    usageBlock(a),
     h('dl', { class: 'kv' },
       h('dt', {}, L('Token berakhir', 'Token expires')), h('dd', {}, a.expiresAt ? when(a.expiresAt) : '—', a.hasRefreshToken ? h('span', { class: 'muted' }, L(' · auto-refresh', ' · auto-refresh')) : h('span', { class: 'muted' }, L(' · tanpa refresh', ' · no refresh'))),
       h('dt', {}, L('Terakhir dipakai', 'Last used')), h('dd', {}, when(a.lastUsedAt)),
@@ -600,7 +671,9 @@ function accountDrawer(a) {
           h('dt', {}, L('Dibuat', 'Created')), h('dd', {}, when(acc.createdAt)),
           h('dt', {}, L('Refresh terakhir', 'Last refresh')), h('dd', {}, when(acc.lastRefreshAt)),
           h('dt', {}, L('Token berakhir', 'Token expires')), h('dd', {}, when(acc.expiresAt)),
+          acc.subscription?.plan ? [h('dt', {}, L('Langganan', 'Subscription')), h('dd', {}, acc.subscription.plan, acc.subscription.billingPeriod ? ` · ${acc.subscription.billingPeriod}` : '', acc.subscription.origin ? ` · ${acc.subscription.origin}` : '')] : null,
           h('dt', {}, L('Model upstream', 'Upstream models')), h('dd', { class: 'break small' }, (acc.models || []).join(', ') || L('Klik Cek untuk memuat', 'Click Check to load'))),
+        usageBlock(acc, { all: true }),
         h('h3', {}, L('Request terbaru', 'Recent requests')), r.requests.length ? requestTable(r.requests, true) : h('p', { class: 'muted small' }, L('Belum ada.', 'None yet.')),
         h('h3', {}, L('Event', 'Events')), r.events.length ? eventTimeline(r.events) : h('p', { class: 'muted small' }, L('Belum ada.', 'None yet.')));
     }).catch((e) => fill(details, h('div', { class: 'notice err' }, h('div', {}, errText(e)))));
@@ -853,6 +926,7 @@ function settingsPage() {
       numField('transientCooldownSec', L('Error sementara (detik)', 'Transient errors (s)'), null, 0, 3600)),
     section('set-token', L('Token', 'Tokens'), L('Akun login browser memakai refresh token OAuth.', 'Browser sign-in accounts use an OAuth refresh token.'),
       boolField('autoRefresh', L('Refresh otomatis', 'Automatic refresh'), L('Dicek tiap 5 menit.', 'Checked every 5 minutes.')),
+      numField('usageRefreshSec', L('Interval cek usage (detik)', 'Usage check interval (s)'), L('Sisa usage dan billing dicek di latar belakang. 0 = mati.', 'Remaining usage and billing are polled in the background. 0 = off.'), 0, 86400),
       numField('refreshBeforeSec', L('Refresh sebelum berakhir (detik)', 'Refresh before expiry (s)'), L('86400 = 1 hari sebelum kedaluwarsa.', '86400 = one day before expiry.'), 300, 864000),
       selectField('oauthCallbackHost', L('Bind listener callback', 'Callback listener bind'), [['127.0.0.1', '127.0.0.1 (' + L('lokal', 'local') + ')'], ['0.0.0.0', '0.0.0.0 (' + L('semua interface', 'all interfaces') + ')']], L('Port callback OpenAI tetap localhost:1455.', 'OpenAI redirects to localhost:1455.')),
       numField('oauthCallbackPort', L('Port listener callback', 'Callback listener port'), L('Ubah hanya bila port 1455 dipetakan ulang (mis. Docker).', 'Change only when 1455 is remapped (e.g. Docker).'), 1, 65535)),

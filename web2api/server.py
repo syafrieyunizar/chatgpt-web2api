@@ -681,6 +681,9 @@ def make_handler(gw):
                     if a.get("enabled", True) and (a.get("refreshToken") or a.get("sessionToken")):
                         results[a["id"]] = pool.refresh(a["id"], "manual")
                 return self.send_json({"results": results, "accounts": self.accounts_payload()})
+            if parts == ["accounts", "usage-all"] and method == "POST":
+                results = pool.refresh_usage_due(force=True)
+                return self.send_json({"results": results, "accounts": self.accounts_payload()})
             if len(parts) >= 2 and parts[0] == "accounts":
                 aid = parts[1]
                 if len(parts) == 2 and method == "PATCH":
@@ -701,6 +704,9 @@ def make_handler(gw):
                     return self.send_json({"ok": ok, "account": store.account(aid)}, 200 if ok else 400)
                 if parts[2:] == ["check"] and method == "POST":
                     result = pool.check(aid)
+                    return self.send_json({**result, "account": store.account(aid)})
+                if parts[2:] == ["usage"] and method == "POST":
+                    result = pool.refresh_usage(aid)
                     return self.send_json({**result, "account": store.account(aid)})
                 if parts[2:] == ["cooldown"] and method == "DELETE":
                     pool.clear_cooldown(aid)

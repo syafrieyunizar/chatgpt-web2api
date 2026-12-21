@@ -55,6 +55,30 @@ class FakeResp:
 BEHAVIOUR = {}
 CALLS = []
 
+USAGE_PAYLOAD = {
+    "plan_type": "plus",
+    "rate_limit": {"allowed": True, "limit_reached": False,
+                   "primary_window": {"used_percent": 30, "limit_window_seconds": 18000,
+                                      "reset_after_seconds": 3600, "reset_at": 1893456000},
+                   "secondary_window": {"used_percent": 85, "limit_window_seconds": 604800,
+                                        "reset_after_seconds": 86400, "reset_at": 1893542400}},
+    "credits": {"has_credits": True, "unlimited": False, "balance": "12.5"},
+    "additional_rate_limits": [{"limit_name": "deep_research", "metered_feature": "dr",
+                                "rate_limit": {"allowed": True, "limit_reached": False,
+                                               "primary_window": {"used_percent": 50, "limit_window_seconds": 2592000,
+                                                                  "reset_after_seconds": 10, "reset_at": 0}}}],
+}
+ACCOUNTS_CHECK_PAYLOAD = {
+    "accounts": {
+        "a1": {"account": {"account_id": "a1", "plan_type": "plus"},
+               "entitlement": {"subscription_plan": "chatgptplusplan", "has_active_subscription": True,
+                               "expires_at": "2030-01-15T10:00:00+00:00", "billing_period": "monthly"},
+               "last_active_subscription": {"will_renew": True, "purchase_origin_platform": "chatgpt_web"}},
+        "default": {"account": {"plan_type": "free"}, "entitlement": {"has_active_subscription": False}},
+    },
+    "account_ordering": ["a1"],
+}
+
 
 class FakeClient:
     def __init__(self, settings, access_token, account_id=None):
@@ -73,6 +97,20 @@ class FakeClient:
         if outcome == "bad":
             raise UpstreamError("fatal", 400, "bad attachment", "INVALID_ATTACHMENT")
         raise AssertionError(outcome)
+
+    def usage(self):
+        if BEHAVIOUR.get("usage") == "500":
+            raise UpstreamError("transient", 500, "upstream 500", "UPSTREAM_ERROR")
+        return USAGE_PAYLOAD
+
+    def accounts_check(self):
+        return ACCOUNTS_CHECK_PAYLOAD
+
+    def me(self):
+        return {"email": "x@example.com"}
+
+    def list_models(self):
+        return ["gpt-6-2"]
 
     def close(self):
         pass
@@ -221,6 +259,29 @@ class GatewayTest(unittest.TestCase):
         st, _, data = self.req("GET", "/admin/api/requests", headers={"Cookie": cookie})
         self.assertIn("requests", json.loads(data))
 
+    def test_usage_and_billing(self):
+        st, h, data = self.req("GET", "/admin/api/session")
+        cookie, csrf = h["Set-Cookie"].split(";")[0], json.loads(data)["csrf"]
+        auth = {"Cookie": cookie, "X-CSRF-Token": csrf}
+        st, _, data = self.req("POST", f"/admin/api/accounts/{self.a1}/usage", {}, auth)
+        self.assertEqual(st, 200)
+        body = json.loads(data)
+        self.assertTrue(body["ok"])
+        acc = body["account"]
+        self.assertEqual([w["remainingPercent"] for w in acc["usage"]["windows"][:2]], [70.0, 15.0])
+        self.assertEqual(acc["usage"]["credits"]["balance"], "12.5")
+        self.assertEqual(acc["subscription"]["expiresAt"], "2030-01-15T10:00:00Z")
+        self.assertTrue(acc["subscription"]["willRenew"])
+        self.assertNotIn("accessToken", acc)
+        # A failing usage endpoint keeps billing and reports the partial error.
+        BEHAVIOUR["usage"] = "500"
+        st, _, data = self.req("POST", "/admin/api/accounts/usage-all", {}, auth)
+        results = json.loads(data)["results"]
+        self.assertFalse(results[self.a1]["ok"])
+        acc = self.gw.store.account(self.a1)
+        self.assertIn("usage:", acc["usageError"])
+        self.assertEqual(acc["subscription"]["plan"], "chatgptplusplan")
+
     def test_sse_parser_multi_message(self):
         lines = sse("A", "B", mid="x") + []
         lines = lines[:-1] + sse("C", mid="y")
@@ -232,6 +293,24 @@ class UnitTest(unittest.TestCase):
         enc = hash_password("correct horse battery")
         self.assertTrue(verify_password("correct horse battery", enc))
         self.assertFalse(verify_password("wrong", enc))
+
+    def test_parse_usage_defensive(self):
+        self.assertIsNone(chatgpt.parse_usage(None))
+        u = chatgpt.parse_usage(USAGE_PAYLOAD)
+        self.assertEqual(u["windows"][0]["windowSec"], 18000)
+        self.assertEqual(u["windows"][2]["label"], "deep_research")
+        self.assertTrue(u["windows"][2]["resetAt"])  # falls back to reset_after_seconds
+        self.assertEqual(chatgpt.parse_usage({"rate_limit": {"primary_window": {"used_percent": "x"}}})["windows"], [])
+        # Unknown workspace id falls back to the "default" entry.
+        self.assertFalse(chatgpt.parse_subscription(ACCOUNTS_CHECK_PAYLOAD, "zzz")["active"])
+        self.assertIsNone(chatgpt.parse_subscription({"accounts": []}))
+        self.assertEqual(chatgpt.iso_time(1893456000000), "2030-01-01T00:00:00Z")
+
+    def test_identity_subscription_claim(self):
+        from web2api import oauth
+        b = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+        tok = b({}) + "." + b({"https://api.openai.com/auth": {"chatgpt_subscription_active_until": "2031-02-03T04:05:06+00:00"}}) + ".s"
+        self.assertEqual(oauth.identity_from_tokens(None, tok)["subscriptionUntil"], "2031-02-03T04:05:06Z")
 
     def test_resolve_model(self):
         self.assertEqual(chatgpt.resolve_model("gpt-6-2"), ("gpt-6.2", "gpt-6-2"))

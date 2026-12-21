@@ -5,7 +5,7 @@ import threading
 import time
 
 from . import oauth
-from .chatgpt import ChatGPTClient, UpstreamError
+from .chatgpt import ChatGPTClient, UpstreamError, parse_subscription, parse_usage
 from .logs import log, now_iso
 from .store import StoreError, _parse_iso
 
@@ -44,6 +44,7 @@ class Pool:
         self.events.add("account.login.completed",
                         f"Signed in {ident.get('email') or 'account'} ({ident.get('plan') or 'plan unknown'})",
                         account_id=account_id)
+        self.refresh_usage_async(account_id, min_age=0)
         return account_id
 
     def import_session(self, raw, label=None):
@@ -73,6 +74,7 @@ class Pool:
         account_id = self.store.upsert_account(fields, target)
         self.events.add("account.imported", f"Imported {ident.get('email') or 'account'} from session JSON",
                         account_id=account_id)
+        self.refresh_usage_async(account_id, min_age=0)
         return account_id
 
     def refresh(self, account_id, reason="manual"):
@@ -185,6 +187,25 @@ class Pool:
         if err.code == "ACCOUNT_DEACTIVATED":
             fields.update(status="reauth_required", statusReason=err.code)
         self.store.mark_account(account_id, **fields)
+        if err.kind == "rate_limit":
+            self.refresh_usage_async(account_id)
+
+    def refresh_usage_async(self, account_id, min_age=60):
+        """Update usage in the background, at most once per min_age seconds."""
+        try:
+            acc = self.store.account(account_id, public=False)
+        except StoreError:
+            return
+        last = _parse_iso(acc["usageCheckedAt"]) if acc.get("usageCheckedAt") else 0
+        if last and time.time() - last < min_age:
+            return
+        threading.Thread(target=self._usage_quietly, args=(account_id,), daemon=True).start()
+
+    def _usage_quietly(self, account_id):
+        try:
+            self.refresh_usage(account_id)
+        except Exception as e:  # pragma: no cover - defensive
+            log(f"usage refresh error: {e}")
 
     def clear_cooldown(self, account_id):
         self.store.mark_account(account_id, cooldownUntil=None, cooldownReason=None)
@@ -227,6 +248,7 @@ class Pool:
             if models:
                 fields["models"] = models
             self.store.mark_account(account_id, **fields)
+            self._collect_usage(account_id, client)
             self.events.add("account.check.ok", f"Account check passed ({len(models)} models)", account_id=account_id)
             return {"ok": True, "email": me.get("email"), "models": models}
         except UpstreamError as e:
@@ -236,6 +258,75 @@ class Pool:
             return {"ok": False, "code": e.code, "error": str(e)}
         finally:
             client.close()
+
+    # ── usage limits and billing ────────────────────────────────────────
+    def _collect_usage(self, account_id, client):
+        """Fetch /wham/usage and /accounts/check; store what parses. Returns stored fields."""
+        acc = self.store.account(account_id, public=False)
+        fields, errors = {"usageCheckedAt": now_iso()}, []
+        try:
+            usage = parse_usage(client.usage())
+            if usage:
+                fields["usage"] = usage
+                if usage.get("plan"):
+                    fields["plan"] = usage["plan"]
+        except UpstreamError as e:
+            if e.kind == "auth":
+                raise
+            errors.append(f"usage: {e}")
+        except (ValueError, TypeError) as e:
+            errors.append(f"usage: invalid response ({e})")
+        try:
+            sub = parse_subscription(client.accounts_check(), acc.get("chatgptAccountId"))
+            if sub:
+                fields["subscription"] = sub
+        except UpstreamError as e:
+            if e.kind == "auth":
+                raise
+            errors.append(f"billing: {e}")
+        except (ValueError, TypeError) as e:
+            errors.append(f"billing: invalid response ({e})")
+        fields["usageError"] = "; ".join(errors)[:300] or None
+        self.store.mark_account(account_id, **fields)
+        return fields
+
+    def refresh_usage(self, account_id):
+        """Update remaining usage and billing expiry for one account."""
+        acc = self.store.account(account_id, public=False)
+        client = self.client_for(acc)
+        try:
+            try:
+                fields = self._collect_usage(account_id, client)
+            except UpstreamError as e:
+                if e.kind != "auth" or not self.refresh(account_id, "usage"):
+                    raise
+                client.close()
+                client = self.client_for(self.store.account(account_id, public=False))
+                fields = self._collect_usage(account_id, client)
+            if fields.get("usageError"):
+                self.events.add("account.usage.partial", f"Usage check incomplete: {fields['usageError']}",
+                                level="warn", account_id=account_id)
+            return {"ok": not fields.get("usageError"), "error": fields.get("usageError")}
+        except UpstreamError as e:
+            self.store.mark_account(account_id, usageCheckedAt=now_iso(), usageError=str(e)[:300],
+                                    **({"status": "reauth_required", "statusReason": e.code} if e.kind == "auth" else {}))
+            self.events.add("account.usage.failed", f"Usage check failed: {e}", level="warn", account_id=account_id)
+            return {"ok": False, "code": e.code, "error": str(e)}
+        finally:
+            client.close()
+
+    def refresh_usage_due(self, force=False):
+        interval = int(self.store.settings().get("usageRefreshSec") or 0)
+        if not interval and not force:
+            return {}
+        results = {}
+        for acc in self.store.accounts(public=False):
+            if not acc.get("enabled", True) or acc.get("status") == "reauth_required" or not acc.get("accessToken"):
+                continue
+            last = _parse_iso(acc["usageCheckedAt"]) if acc.get("usageCheckedAt") else 0
+            if force or not last or time.time() - last >= interval:
+                results[acc["id"]] = self.refresh_usage(acc["id"])
+        return results
 
     # ── background refresh ──────────────────────────────────────────────
     def start_background(self):
@@ -250,6 +341,10 @@ class Pool:
                 self.refresh_due()
             except Exception as e:  # pragma: no cover - defensive
                 log(f"background refresh error: {e}")
+            try:
+                self.refresh_usage_due()
+            except Exception as e:  # pragma: no cover - defensive
+                log(f"background usage error: {e}")
 
     def refresh_due(self):
         settings = self.store.settings()

@@ -327,6 +327,24 @@ code, pre, .mono { font-family: var(--font-family-mono); font-size: var(--font-s
 
 .meter { height: 8px; border-radius: var(--radius-lg); background: var(--color-border-default); overflow: hidden; }
 .meter > span { display: block; height: 100%; border-radius: inherit; background: var(--bar); }
+[data-theme="dark"] .meter { background: oklab(1 0 0 / 0.12); }
+.meter.tone-ok { --bar: var(--color-status-success-fg); }
+.meter.tone-warn { --bar: var(--color-status-warning-fg); }
+.meter.tone-err { --bar: var(--color-status-danger-fg); }
+.tone-ok { color: var(--color-status-success-fg); }
+.tone-warn { color: var(--color-status-warning-fg); }
+.tone-err { color: var(--color-status-danger-fg); }
+
+/* Usage and billing block on account cards */
+.usage { display: grid; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-sm); background: var(--page-bg); }
+.usage-head { display: flex; align-items: center; gap: var(--space-2); min-height: 32px; }
+.usage-head strong { font-size: var(--font-size-xs); font-weight: var(--font-weight-strong); }
+.usage-head .btn { margin-left: auto; }
+.usage-row { display: grid; gap: var(--space-1); }
+.usage-line { display: flex; justify-content: space-between; gap: var(--space-2); font-size: var(--font-size-xs); }
+.usage-line b { font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
+.usage-reset { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.usage .notice { padding: var(--space-2) var(--space-3); }
 
 /* Hourly chart */
 .chart { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); align-items: end; gap: 4px; height: 160px; padding-top: var(--space-2); }

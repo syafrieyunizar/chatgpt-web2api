@@ -41,6 +41,7 @@ DEFAULT_SETTINGS = {
     "oauthCallbackHost": "127.0.0.1",
     "oauthCallbackPort": 1455,
     "extraModels": [],
+    "usageRefreshSec": 900,             # 0 disables background usage polling
 }
 
 SETTING_RULES = {
@@ -68,6 +69,7 @@ SETTING_RULES = {
     "oauthCallbackHost": ("127.0.0.1", "0.0.0.0"),
     "oauthCallbackPort": (1, 65535),
     "extraModels": list,
+    "usageRefreshSec": (0, 86400),
 }
 
 SECRET_FIELDS = ("accessToken", "refreshToken", "sessionToken", "idToken")
@@ -76,6 +78,7 @@ PUBLIC_ACCOUNT_FIELDS = (
     "status", "statusReason", "lastError", "lastErrorAt", "createdAt", "updatedAt",
     "lastRefreshAt", "lastUsedAt", "expiresAt", "cooldownUntil", "cooldownReason",
     "requests", "successes", "failures", "priority", "models",
+    "usage", "subscription", "subscriptionUntil", "usageCheckedAt", "usageError",
 )
 
 

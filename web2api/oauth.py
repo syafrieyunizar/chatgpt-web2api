@@ -22,7 +22,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 
-from .chatgpt import cffi_requests
+from .chatgpt import cffi_requests, iso_time
 from .logs import log
 
 CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -68,6 +68,9 @@ def identity_from_tokens(access_token=None, id_token=None):
         out.setdefault("plan", auth.get("chatgpt_plan_type"))
         out.setdefault("chatgptAccountId", auth.get("chatgpt_account_id"))
         out.setdefault("userId", auth.get("chatgpt_user_id") or auth.get("user_id"))
+        until = auth.get("chatgpt_subscription_active_until")
+        if until:
+            out.setdefault("subscriptionUntil", iso_time(until))
     if access_token:
         exp = jwt_claims(access_token).get("exp")
         if exp:

@@ -77,6 +77,7 @@ Semua tangkapan layar memakai data demo.
 - **Login browser**: OAuth 2.0 + PKCE di halaman resmi OpenAI. Password ChatGPT tidak pernah lewat gateway.
 - **Pool multi-akun**: round robin, least used, atau fill first; prioritas per akun; batas request bersamaan per akun.
 - **Failover**: 429, 403 anti-bot, 5xx, dan token ditolak otomatis dicoba ke akun lain; akun bermasalah masuk cooldown.
+- **Sisa usage & billing**: tiap kartu akun menampilkan sisa kuota per jendela (mis. 5 jam dan mingguan) beserta waktu reset, kredit, dan tanggal berakhirnya langganan ChatGPT. Diperbarui otomatis tiap 15 menit (atur di Pengaturan), saat akun kena limit, atau lewat tombol **Cek usage semua**.
 - **Token otomatis**: refresh sebelum kedaluwarsa dan saat 401; status "perlu login ulang" bila refresh gagal.
 - **Dashboard** `/admin/`: Ringkasan, Akun, Log request, Log sistem, Setup klien, Playground, API key, Pengaturan. Indonesia/English, terang/gelap, responsif.
 - **Log lengkap**: tiap request mencatat akun, percobaan per akun, failover, TTFB, durasi, estimasi token, key, dan IP. Isi prompt/balasan opsional (mati secara default).
@@ -91,6 +92,7 @@ Semua tangkapan layar memakai data demo.
 | Banyak akun | 1 instance + 1 port + 1 service per akun | Semua akun di satu port |
 | Token kedaluwarsa | Ambil ulang manual | Refresh otomatis |
 | Akun kena limit | Request gagal | Cooldown + failover |
+| Sisa kuota | Tidak terlihat | Bar sisa usage + tanggal berakhir billing per akun |
 | Log | `journalctl` | Log request + log sistem di dashboard |
 | API key | Teks polos di config | Dibuat di dashboard, disimpan sebagai hash |
 
